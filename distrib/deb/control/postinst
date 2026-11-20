@@ -41,11 +41,5 @@ if ! bash /opt/eclipse/kura/libexec/addons/container/kura_container_install.sh "
     exit 1
 fi
 
-if test -f /tmp/install_error; then
-    echo "Kura Container addon installation failed."
-    rm /tmp/install_error
-    exit 1
-fi
-
 echo "Kura Container addon installation completed."
 exit 0

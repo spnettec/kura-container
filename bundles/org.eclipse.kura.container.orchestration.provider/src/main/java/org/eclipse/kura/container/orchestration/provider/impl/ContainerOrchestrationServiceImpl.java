@@ -96,7 +96,7 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
     private final Set<ContainerOrchestrationServiceListener> dockerServiceListeners = new CopyOnWriteArraySet<>();
     private final Set<FrameworkManagedContainer> frameworkManagedContainers = new CopyOnWriteArraySet<>();
 
-    private DockerClient dockerClient;
+    private volatile DockerClient dockerClient;
     private CryptoService cryptoService;
 
     private AllowlistEnforcementMonitor allowlistEnforcementMonitor;
@@ -121,9 +121,8 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
 
     public void deactivate() {
         logger.info("Bundle {} is stopping!", APP_ID);
-        if (testConnection()) {
-            disconnect();
-        }
+        closeEnforcementMonitor();
+        disconnect();
         logger.info("Bundle {} has stopped!", APP_ID);
     }
 
@@ -136,18 +135,20 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
 
             logger.info("Connecting to docker ");
 
+            closeEnforcementMonitor();
             if (!this.currentConfig.isEnabled()) {
-                cleanUpDocker();
+                try {
+                    if (this.dockerClient != null) {
+                        this.dockerServiceListeners.forEach(ContainerOrchestrationServiceListener::onDisabled);
+                    }
+                } finally {
+                    disconnect();
+                }
                 return;
             }
 
-            if (this.allowlistEnforcementMonitor != null) {
-                closeEnforcementMonitor();
-            }
-
-            connect();
-
-            if (!testConnection()) {
+            disconnect();
+            if (!connect()) {
                 logger.error("Could not connect to docker CLI.");
                 return;
             }
@@ -185,13 +186,14 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
             logger.info("Enforcement monitor closing...");
             this.allowlistEnforcementMonitor.close();
             this.allowlistEnforcementMonitor.awaitCompletion(5, TimeUnit.SECONDS);
-            this.allowlistEnforcementMonitor = null;
             logger.info("Enforcement monitor closing...done.");
         } catch (InterruptedException ex) {
             logger.error("Waited too long to close enforcement monitor, stopping it...", ex);
             Thread.currentThread().interrupt();
         } catch (IOException ex) {
             logger.error("Failed to close enforcement monitor, stopping it...", ex);
+        } finally {
+            this.allowlistEnforcementMonitor = null;
         }
     }
 
@@ -855,18 +857,6 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
         return false;
     }
 
-    private void cleanUpDocker() {
-
-        if (this.allowlistEnforcementMonitor != null) {
-            closeEnforcementMonitor();
-        }
-
-        if (testConnection()) {
-            this.dockerServiceListeners.forEach(ContainerOrchestrationServiceListener::onDisabled);
-            disconnect();
-        }
-    }
-
     private boolean connect() {
         if (this.currentConfig.getHostUrl() == null) {
             return false;
@@ -887,10 +877,16 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
     }
 
     private void disconnect() {
-        if (testConnection()) {
+        DockerClient client = this.dockerClient;
+        this.dockerClient = null;
+        if (client == null) {
+            return;
+        }
+        try {
+            this.dockerServiceListeners.forEach(ContainerOrchestrationServiceListener::onDisconnect);
+        } finally {
             try {
-                this.dockerServiceListeners.forEach(ContainerOrchestrationServiceListener::onDisconnect);
-                this.dockerClient.close();
+                client.close();
             } catch (IOException e) {
                 logger.error("Error disconnecting", e);
             }
@@ -898,14 +894,16 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
     }
 
     private boolean testConnection() {
-        boolean canConnect = false;
-        try {
-            this.dockerClient.pingCmd().exec();
-            canConnect = true;
-        } catch (Exception ex) {
-            canConnect = false;
+        DockerClient client = this.dockerClient;
+        if (client == null) {
+            return false;
         }
-        return canConnect;
+        try {
+            client.pingCmd().exec();
+            return true;
+        } catch (Exception ex) {
+            return false;
+        }
     }
 
     private static class FrameworkManagedContainer {

@@ -14,6 +14,8 @@
 package org.eclipse.kura.container.orchestration.provider;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -27,6 +29,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import com.github.dockerjava.api.DockerClient;
+import com.github.dockerjava.api.exception.ConflictException;
+import com.github.dockerjava.api.exception.NotFoundException;
 
 public class ContainerOrchestrationServiceImplFailureTest {
 
@@ -35,6 +39,7 @@ public class ContainerOrchestrationServiceImplFailureTest {
 
     private final ContainerOrchestrationServiceImpl dockerService = new ContainerOrchestrationServiceImpl();
     private DockerClient dockerClient;
+    private RuntimeException engineFailure;
     private Optional<KuraException> exception = Optional.empty();
 
     @Test
@@ -44,7 +49,7 @@ public class ContainerOrchestrationServiceImplFailureTest {
 
         whenContainerIsStarted();
 
-        thenKuraExceptionIsThrownWithCode(KuraErrorCode.OS_COMMAND_ERROR);
+        thenCommandFailure("start container", CONTAINER_ID, "Docker HTTP 404");
     }
 
     @Test
@@ -54,7 +59,7 @@ public class ContainerOrchestrationServiceImplFailureTest {
 
         whenContainerIsStopped();
 
-        thenKuraExceptionIsThrownWithCode(KuraErrorCode.OS_COMMAND_ERROR);
+        thenCommandFailure("stop container", CONTAINER_ID, "unknown");
     }
 
     @Test
@@ -64,7 +69,7 @@ public class ContainerOrchestrationServiceImplFailureTest {
 
         whenContainerIsDeleted();
 
-        thenKuraExceptionIsThrownWithCode(KuraErrorCode.OS_COMMAND_ERROR);
+        thenCommandFailure("remove container", CONTAINER_ID, "unknown");
     }
 
     @Test
@@ -74,7 +79,7 @@ public class ContainerOrchestrationServiceImplFailureTest {
 
         whenImageIsDeleted();
 
-        thenKuraExceptionIsThrownWithCode(KuraErrorCode.OS_COMMAND_ERROR);
+        thenCommandFailure("remove image", IMAGE_ID, "Docker HTTP 409");
     }
 
     private void givenDockerClient() {
@@ -83,18 +88,18 @@ public class ContainerOrchestrationServiceImplFailureTest {
     }
 
     private void givenStartContainerCommandFails() {
-        when(this.dockerClient.startContainerCmd(CONTAINER_ID).exec())
-                .thenThrow(new IllegalStateException("container is already running"));
+        this.engineFailure = new NotFoundException("container does not exist");
+        when(this.dockerClient.startContainerCmd(CONTAINER_ID).exec()).thenThrow(this.engineFailure);
     }
 
     private void givenListContainersCommandFails() {
-        when(this.dockerClient.listContainersCmd().withShowAll(true).exec())
-                .thenThrow(new IllegalStateException("docker daemon unavailable"));
+        this.engineFailure = new IllegalStateException("docker daemon unavailable");
+        when(this.dockerClient.listContainersCmd().withShowAll(true).exec()).thenThrow(this.engineFailure);
     }
 
     private void givenRemoveImageCommandFails() {
-        when(this.dockerClient.removeImageCmd(IMAGE_ID).exec())
-                .thenThrow(new IllegalStateException("image is in use by a container"));
+        this.engineFailure = new ConflictException("image is in use by a container");
+        when(this.dockerClient.removeImageCmd(IMAGE_ID).exec()).thenThrow(this.engineFailure);
     }
 
     private void whenContainerIsStarted() {
@@ -129,8 +134,13 @@ public class ContainerOrchestrationServiceImplFailureTest {
         }
     }
 
-    private void thenKuraExceptionIsThrownWithCode(KuraErrorCode expectedCode) {
+    private void thenCommandFailure(String operation, String id, String result) {
         assertTrue(this.exception.isPresent(), "a KuraException was expected");
-        assertEquals(expectedCode, this.exception.get().getCode());
+        KuraException failure = this.exception.get();
+        assertEquals(KuraErrorCode.OS_COMMAND_ERROR, failure.getCode());
+        assertSame(this.engineFailure, failure.getCause());
+        assertTrue(failure.getMessage().contains(operation + " " + id));
+        assertTrue(failure.getMessage().contains(result));
+        assertFalse(failure.getMessage().contains(this.engineFailure.getMessage()));
     }
 }

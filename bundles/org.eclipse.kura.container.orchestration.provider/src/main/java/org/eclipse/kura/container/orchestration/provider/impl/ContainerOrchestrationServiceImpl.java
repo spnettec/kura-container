@@ -53,6 +53,7 @@ import com.github.dockerjava.api.command.CreateContainerCmd;
 import com.github.dockerjava.api.command.InspectImageResponse;
 import com.github.dockerjava.api.command.PullImageCmd;
 import com.github.dockerjava.api.command.PullImageResultCallback;
+import com.github.dockerjava.api.exception.DockerException;
 import com.github.dockerjava.api.exception.NotModifiedException;
 import com.github.dockerjava.api.model.AccessMode;
 import com.github.dockerjava.api.model.AuthConfig;
@@ -353,9 +354,8 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
         try {
             this.dockerClient.startContainerCmd(id).exec();
         } catch (Exception e) {
-            logger.error("Could not start container {}. It could be already running or not exist at all",
-                    id, e);
-            throw new KuraException(KuraErrorCode.OS_COMMAND_ERROR);
+            logger.error("Could not start container {}", id, e);
+            throw dockerCommandFailure("start container", id, e);
         }
     }
 
@@ -415,7 +415,7 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
             logger.debug("Container {} already stopped", id);
         } catch (Exception e) {
             logger.error("Could not stop container {}", id, e);
-            throw new KuraException(KuraErrorCode.OS_COMMAND_ERROR);
+            throw dockerCommandFailure("stop container", id, e);
         }
     }
 
@@ -434,8 +434,16 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
 
         } catch (Exception e) {
             logger.error("Could not remove container {}", id, e);
-            throw new KuraException(KuraErrorCode.OS_COMMAND_ERROR);
+            throw dockerCommandFailure("remove container", id, e);
         }
+    }
+
+    private static KuraException dockerCommandFailure(String operation, String id, Exception cause) {
+        String result = "unknown";
+        if (cause instanceof DockerException dockerFailure && dockerFailure.getHttpStatus() > 0) {
+            result += " (Docker HTTP " + dockerFailure.getHttpStatus() + ")";
+        }
+        return new KuraException(KuraErrorCode.OS_COMMAND_ERROR, cause, operation + " " + id, result);
     }
 
     private void checkRequestEnv(Object parameter) {
@@ -1011,9 +1019,8 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
         try {
             this.dockerClient.removeImageCmd(imageId).exec();
         } catch (Exception e) {
-            logger.error("Could not remove image {}. Caused by {}", imageId, e);
-            throw new KuraException(KuraErrorCode.OS_COMMAND_ERROR, "Delete Container Image",
-                    "500 (server error). Image is most likely in use by a container.");
+            logger.error("Could not remove image {}", imageId, e);
+            throw dockerCommandFailure("remove image", imageId, e);
         }
     }
 

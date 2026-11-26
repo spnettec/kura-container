@@ -15,6 +15,7 @@ package org.eclipse.kura.container.orchestration.provider;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -201,6 +202,42 @@ public class ContainerOrchestrationServiceImplTest {
 
         thenNotStartedMicroservice();
         thenNotStoppedMicroservice();
+    }
+
+    @Test
+    public void disablingOfflineClientReleasesItOnce() throws Exception {
+        givenFullProperties(true);
+        givenDockerServiceImpl();
+        givenDockerClient();
+        whenActivateInstance();
+        when(this.localDockerClient.pingCmd()).thenThrow(new IllegalStateException("engine offline"));
+        this.properties.put(IS_ENABLED, false);
+
+        whenUpdateInstance();
+        this.dockerService.deactivate();
+
+        verify(this.localDockerClient).close();
+        Mockito.clearInvocations(this.localDockerClient);
+        assertThrows(IllegalStateException.class, this.dockerService::listContainersIds);
+        Mockito.verifyNoInteractions(this.localDockerClient);
+    }
+
+    @Test
+    public void reconfigurationClosesPreviousOfflineClient() throws Exception {
+        givenFullProperties(true);
+        givenDockerServiceImpl();
+        givenDockerClient();
+        whenActivateInstance();
+        DockerClient previous = this.localDockerClient;
+        when(previous.pingCmd()).thenThrow(new IllegalStateException("engine offline"));
+        this.localDockerClient = mock(DockerClient.class, Mockito.RETURNS_DEEP_STUBS);
+        this.properties.put(DOCKER_HOST_URL, "unix:///run/replacement.sock");
+
+        whenUpdateInstance();
+
+        verify(previous).close();
+        this.dockerService.deactivate();
+        verify(this.localDockerClient).close();
     }
 
     @Test
@@ -462,6 +499,7 @@ public class ContainerOrchestrationServiceImplTest {
      */
 
     private void whenActivateInstance() {
+        this.dockerService.setDockerClient(null);
         withMockedDockerTransport(() -> this.dockerService.activate(this.properties));
     }
 
@@ -470,7 +508,7 @@ public class ContainerOrchestrationServiceImplTest {
     }
 
     private void whenDeactivateInstance() throws Exception {
-        withMockedDockerTransport(() -> this.dockerService.activate(this.properties));
+        whenActivateInstance();
         this.dockerService.deactivate();
         verify(this.localDockerClient).close();
     }

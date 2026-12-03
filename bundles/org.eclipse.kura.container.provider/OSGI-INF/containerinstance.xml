@@ -10,7 +10,8 @@
  	Contributors:
  	 Eurotech
  -->
-<scr:component xmlns:scr="http://www.osgi.org/xmlns/scr/v1.1.0" enabled="true" activate="activate" configuration-policy="require" deactivate="deactivate" modified="updated" name="org.eclipse.kura.container.provider.ContainerInstance">
+<!-- Workload lifecycle follows configuration, without requiring a consumer of its marker service. -->
+<scr:component immediate="true" xmlns:scr="http://www.osgi.org/xmlns/scr/v1.1.0" enabled="true" activate="activate" configuration-policy="require" deactivate="deactivate" modified="updated" name="org.eclipse.kura.container.provider.ContainerInstance">
    <implementation class="org.eclipse.kura.container.provider.ContainerInstance"/>
    <service>
       <provide interface="org.eclipse.kura.configuration.ConfigurableComponent"/>

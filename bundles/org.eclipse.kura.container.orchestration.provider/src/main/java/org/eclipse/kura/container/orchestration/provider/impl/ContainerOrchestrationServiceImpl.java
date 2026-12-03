@@ -16,6 +16,7 @@ package org.eclipse.kura.container.orchestration.provider.impl;
 import static java.util.Objects.isNull;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -76,6 +77,7 @@ import com.github.dockerjava.api.model.Volume;
 import com.github.dockerjava.core.DefaultDockerClientConfig;
 import com.github.dockerjava.core.DockerClientConfig;
 import com.github.dockerjava.core.DockerClientImpl;
+import com.github.dockerjava.core.RemoteApiVersion;
 import com.github.dockerjava.httpclient5.ApacheDockerHttpClient;
 import com.github.dockerjava.transport.DockerHttpClient;
 import com.google.common.collect.ImmutableList;
@@ -869,8 +871,23 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
         if (this.currentConfig.getHostUrl() == null) {
             return false;
         }
-        DockerClientConfig config = DefaultDockerClientConfig.createDefaultConfigBuilder()
-                .withDockerHost(this.currentConfig.getHostUrl()).build();
+        DefaultDockerClientConfig.Builder builder = DefaultDockerClientConfig.createDefaultConfigBuilder()
+                .withDockerHost(this.currentConfig.getHostUrl());
+        DockerClientConfig discovery = builder.withApiVersion(RemoteApiVersion.UNKNOWN_VERSION).build();
+        DockerClientConfig config;
+        // Discover through the unversioned endpoint: the legacy SDK's default API
+        // may already be below the daemon's minimum, including for a ping request.
+        try (DockerClient probe = DockerClientImpl.getInstance(discovery,
+                new ApacheDockerHttpClient.Builder().dockerHost(discovery.getDockerHost())
+                        .connectionTimeout(Duration.ofSeconds(5)).responseTimeout(Duration.ofSeconds(5)).build())) {
+            var version = probe.versionCmd().exec();
+            var negotiated = DockerApiVersion.negotiate(version.getApiVersion(), version.getMinAPIVersion());
+            config = builder.withApiVersion(negotiated).build();
+            logger.info("Using Docker API {}", negotiated.getVersion());
+        } catch (Exception failure) {
+            logger.warn("Cannot negotiate a supported Docker API", failure);
+            return false;
+        }
 
         DockerHttpClient httpClient = new ApacheDockerHttpClient.Builder().dockerHost(config.getDockerHost()).build();
 

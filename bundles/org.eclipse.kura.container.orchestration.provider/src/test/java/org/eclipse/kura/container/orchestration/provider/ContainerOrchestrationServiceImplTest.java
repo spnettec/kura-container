@@ -63,6 +63,7 @@ import org.mockito.MockedStatic;
 import org.mockito.MockedConstruction;
 import com.github.dockerjava.core.DefaultDockerClientConfig;
 import com.github.dockerjava.core.DockerClientImpl;
+import com.github.dockerjava.core.RemoteApiVersion;
 import com.github.dockerjava.core.DockerClientConfig;
 import com.github.dockerjava.httpclient5.ApacheDockerHttpClient;
 import com.github.dockerjava.transport.DockerHttpClient;
@@ -814,6 +815,9 @@ public class ContainerOrchestrationServiceImplTest {
     }
 
     private void withMockedDockerTransport(Runnable action) {
+        DockerClient discoveryClient = mock(DockerClient.class, Mockito.RETURNS_DEEP_STUBS);
+        when(discoveryClient.versionCmd().exec().getApiVersion()).thenReturn("1.52");
+        when(discoveryClient.versionCmd().exec().getMinAPIVersion()).thenReturn("1.44");
         DefaultDockerClientConfig.Builder builder = mock(
                 DefaultDockerClientConfig.Builder.class, Mockito.RETURNS_SELF);
         DefaultDockerClientConfig config = mock(
@@ -830,11 +834,13 @@ public class ContainerOrchestrationServiceImplTest {
                     .thenReturn(builder);
             clients.when(() -> DockerClientImpl.getInstance(
                     any(DockerClientConfig.class),
-                    any(DockerHttpClient.class))).thenReturn(this.localDockerClient);
+                      any(DockerHttpClient.class))).thenReturn(discoveryClient, this.localDockerClient);
             action.run();
             if (Boolean.TRUE.equals(this.properties.get(IS_ENABLED))) {
                 verify(builder).withDockerHost((String) this.properties.get(DOCKER_HOST_URL));
-                assertEquals(1, transports.constructed().size());
+                  verify(builder).withApiVersion(RemoteApiVersion.UNKNOWN_VERSION);
+                  verify(builder).withApiVersion(RemoteApiVersion.create(1, 44));
+                  assertEquals(2, transports.constructed().size());
             } else {
                 assertTrue(transports.constructed().isEmpty());
             }

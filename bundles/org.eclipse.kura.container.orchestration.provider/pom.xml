@@ -305,7 +305,8 @@
         </dependency>
     </dependencies>
     <properties>
-        <!-- docker-java uses the private Jackson 2 API on this bundle's class path. -->
+        <!-- docker-java uses private Jackson 2 JARs. Their destination names omit
+             the version, so copy them even when an older JAR has a newer timestamp. -->
         <jackson.annotations.version>2.23</jackson.annotations.version>
         <jackson.version>2.23.1</jackson.version>
         <commons-codec.version>1.23.0</commons-codec.version>
@@ -458,6 +459,7 @@
                                     <version>${jackson.annotations.version}</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>jackson-annotations.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>com.fasterxml.jackson.core</groupId>
@@ -465,6 +467,7 @@
                                     <version>${jackson.version}</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>jackson-core.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>com.fasterxml.jackson.core</groupId>
@@ -472,6 +475,7 @@
                                     <version>${jackson.version}</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>jackson-databind.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>net.java.dev.jna</groupId>

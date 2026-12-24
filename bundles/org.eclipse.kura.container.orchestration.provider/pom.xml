@@ -150,7 +150,7 @@
         <dependency>
             <groupId>commons-codec</groupId>
             <artifactId>commons-codec</artifactId>
-            <version>1.16.1</version>
+            <version>${commons-codec.version}</version>
             <scope>compile</scope>
             <exclusions>
                 <exclusion>
@@ -305,6 +305,7 @@
         </dependency>
     </dependencies>
     <properties>
+        <commons-codec.version>1.23.0</commons-codec.version>
         <docker.transport.version>3.7.1</docker.transport.version>
         <kura.basedir>${project.basedir}/..</kura.basedir>
     </properties>
@@ -367,7 +368,7 @@
                                 <artifactItem>
                                     <groupId>commons-codec</groupId>
                                     <artifactId>commons-codec</artifactId>
-                                    <version>1.16.1</version>
+                                    <version>${commons-codec.version}</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>commons-codec.jar</destFileName>
                                 </artifactItem>

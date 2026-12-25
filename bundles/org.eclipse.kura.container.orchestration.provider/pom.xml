@@ -368,6 +368,8 @@
                             <goal>copy</goal>
                         </goals>
                         <configuration>
+                            <!-- The output names have no version. Replace every copy even when the
+                                 previous build left a newer timestamp in target/classes. -->
                             <artifactItems>
                                 <artifactItem>
                                     <groupId>commons-codec</groupId>
@@ -375,6 +377,7 @@
                                     <version>${commons-codec.version}</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>commons-codec.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.apache.commons</groupId>
@@ -382,6 +385,7 @@
                                     <version>1.26.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>commons-compress.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>commons-io</groupId>
@@ -389,6 +393,7 @@
                                     <version>2.15.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>commons-io.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>commons-lang</groupId>
@@ -396,6 +401,7 @@
                                     <version>2.6</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>commons-lang.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>com.github.docker-java</groupId>
@@ -403,6 +409,7 @@
                                     <version>3.2.12</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>docker-java-api.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>com.github.docker-java</groupId>
@@ -410,6 +417,7 @@
                                     <version>3.2.12</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>docker-java-core.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>com.github.docker-java</groupId>
@@ -417,6 +425,7 @@
                                     <version>${docker.transport.version}</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>docker-java-transport-httpclient5.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>com.github.docker-java</groupId>
@@ -424,6 +433,7 @@
                                     <version>${docker.transport.version}</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>docker-java-transport.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>com.github.docker-java</groupId>
@@ -431,6 +441,7 @@
                                     <version>3.2.12</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>docker-java.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.apache.httpcomponents.client5</groupId>
@@ -438,6 +449,7 @@
                                     <version>5.6.4</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>httpclient5.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.apache.httpcomponents.core5</groupId>
@@ -445,6 +457,7 @@
                                     <version>5.4.3</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>httpcore5.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.apache.httpcomponents.core5</groupId>
@@ -452,6 +465,7 @@
                                     <version>5.4.3</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>httpcore5-h2.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>com.fasterxml.jackson.core</groupId>
@@ -483,6 +497,7 @@
                                     <version>5.8.0</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>jna.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                             </artifactItems>
                         </configuration>

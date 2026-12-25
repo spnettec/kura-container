@@ -158,6 +158,9 @@
                             <excludeTypes>pom</excludeTypes>
                             <excludeClassifiers>sources</excludeClassifiers>
                             <excludeTransitive>true</excludeTransitive>
+                            <!-- A stale staged bundle can be newer than the corrected reactor output. -->
+                            <overWriteSnapshots>true</overWriteSnapshots>
+                            <overWriteReleases>true</overWriteReleases>
                             <outputDirectory>${project.build.directory}/plugins</outputDirectory>
                         </configuration>
                     </execution>

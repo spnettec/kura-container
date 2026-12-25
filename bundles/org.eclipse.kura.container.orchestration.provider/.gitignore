@@ -1,3 +1,6 @@
 /target/
 lib/*
 /lib/
+
+# Maven stages these private dependencies under target/classes.
+/*.jar

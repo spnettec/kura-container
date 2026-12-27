@@ -25,16 +25,13 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 
 import org.eclipse.kura.KuraException;
 import org.eclipse.kura.configuration.Password;
@@ -44,6 +41,7 @@ import org.eclipse.kura.container.orchestration.ImageConfiguration;
 import org.eclipse.kura.container.orchestration.PasswordRegistryCredentials;
 import org.eclipse.kura.container.orchestration.PortInternetProtocol;
 import org.eclipse.kura.container.orchestration.provider.impl.ContainerOrchestrationServiceImpl;
+import org.eclipse.kura.container.orchestration.provider.impl.enforcement.AllowlistEnforcement;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -73,8 +71,6 @@ public class ContainerOrchestrationServiceImplTest {
     private static final String CONTAINER_INSTANCE_DIGEST = "sha256:test";
     private static final String[] REPO_DIGESTS_ARRAY = new String[] {
             "ubuntu@sha256:c26ae7472d624ba1fafd296e73cecc4f93f853088e6a9c13c0d52f6ca5865107" };
-    private static final String[] EXPECTED_DIGESTS_ARRAY = new String[] {
-            "sha256:c26ae7472d624ba1fafd296e73cecc4f93f853088e6a9c13c0d52f6ca5865107" };
     private static final String IMAGE_TAG_LATEST = "latest";
     private static final String IMAGE_NAME_NGINX = "nginx";
     private static final String CONTAINER_NAME_FRANK = "frank";
@@ -126,11 +122,11 @@ public class ContainerOrchestrationServiceImplTest {
 
     private Map<String, Object> properties;
     private String containerId;
+    private AllowlistEnforcement enforcement;
 
     CreateContainerCmd createContainerCmd = mock(CreateContainerCmd.class);
     CreateContainerResponse createContainerResponse = mock(CreateContainerResponse.class);
 
-    Set<String> digestsList;
 
     @Test
     public void testServiceActivateEmptyProperties() {
@@ -382,33 +378,20 @@ public class ContainerOrchestrationServiceImplTest {
     }
 
     @Test
-    public void testImageDigestsByContainerName() throws KuraException, InterruptedException {
-        givenFullProperties(true);
-        givenDockerServiceImplSpy();
-        givenDockerClient();
-
-        whenMockForImageDigestsListing();
-        whenDockerClientMockSomeContainers();
-        whenGetImageDigestsByContainerId(CONTAINER_ID_1);
-
-        thenDigestsListEqualsExpectedOne(EXPECTED_DIGESTS_ARRAY);
-    }
-
-    @Test
     public void testContainerInstanceDigestIsAddedToAllowlist() throws KuraException, InterruptedException {
 
         givenFullProperties(true);
         givenEnforcementEnabledProperty(true);
         givenDockerServiceImplSpy();
         givenDockerClient();
+        givenMockedAllowlistEnforcement();
 
         whenActivateInstance();
         whenDockerClientMockCreateContainer();
         whenMockForContainerInstancesDigestAdding();
         whenRunContainer();
 
-        thenContainerInstanceDigestIsAddedToAllowlist();
-        thenContainerInstanceDigestIsExpectedOne(CONTAINER_INSTANCE_DIGEST);
+        thenContainerInstanceDigestIsRegistered(CONTAINER_INSTANCE_DIGEST);
     }
 
     @Test
@@ -419,6 +402,7 @@ public class ContainerOrchestrationServiceImplTest {
         givenEnforcementEnabledProperty(true);
         givenDockerServiceImplSpy();
         givenDockerClient();
+        givenMockedAllowlistEnforcement();
 
         whenActivateInstance();
         whenDockerClientMockCreateContainer();
@@ -427,7 +411,7 @@ public class ContainerOrchestrationServiceImplTest {
         whenStopContainer();
         whenDeleteContainer();
 
-        thenContainerInstanceDigestIsNotInAllowlist();
+        thenContainerInstanceDigestIsUnregistered();
     }
 
     /**
@@ -436,6 +420,11 @@ public class ContainerOrchestrationServiceImplTest {
 
     private void givenDockerServiceImpl() {
         this.dockerService = new ContainerOrchestrationServiceImpl();
+    }
+
+    private void givenMockedAllowlistEnforcement() {
+        this.enforcement = mock(AllowlistEnforcement.class);
+        this.dockerService.setAllowlistEnforcement(this.enforcement);
     }
 
     private void givenDockerServiceImplSpy() throws KuraException, InterruptedException {
@@ -660,28 +649,6 @@ public class ContainerOrchestrationServiceImplTest {
 
     }
 
-    private void whenMockForImageDigestsListing() {
-        this.imageConfig = new ImageConfiguration.ImageConfigurationBuilder().setImageName(IMAGE_NAME_NGINX)
-                .setImageTag(IMAGE_TAG_LATEST).setImageDownloadTimeoutSeconds(0)
-                .setRegistryCredentials(Optional.of(new PasswordRegistryCredentials(Optional.of(REGISTRY_URL),
-                        REGISTRY_USERNAME, new Password(REGISTRY_PASSWORD))))
-                .build();
-
-        List<Image> images = new LinkedList<>();
-        Image mockImage = mock(Image.class);
-
-        when(mockImage.getId()).thenReturn("ngnix");
-        when(mockImage.getRepoTags()).thenReturn(new String[] { IMAGE_NAME_NGINX, IMAGE_TAG_LATEST, "nginx:latest" });
-        when(mockImage.getRepoDigests()).thenReturn(REPO_DIGESTS_ARRAY);
-        images.add(mockImage);
-
-        when(this.localDockerClient.listImagesCmd()).thenReturn(mock(ListImagesCmd.class));
-        when(this.localDockerClient.listImagesCmd().withImageNameFilter(anyString()))
-                .thenReturn(mock(ListImagesCmd.class));
-        when(this.localDockerClient.listImagesCmd().withImageNameFilter(anyString()).exec()).thenReturn(images);
-
-    }
-
     private void whenMockForContainerInstancesDigestAdding() {
 
         // Build Respective CD's
@@ -724,10 +691,6 @@ public class ContainerOrchestrationServiceImplTest {
 
     private void whenImagesAreListed() {
         this.dockerService.listImageInstanceDescriptors();
-    }
-
-    private void whenGetImageDigestsByContainerId(String containerName) {
-        this.digestsList = this.dockerService.getImageDigestsByContainerId(containerName);
     }
 
     /**
@@ -797,21 +760,12 @@ public class ContainerOrchestrationServiceImplTest {
         verify(this.localDockerClient, times(1)).inspectImageCmd(any(String.class));
     }
 
-    private void thenDigestsListEqualsExpectedOne(String[] digestsArray) {
-        assertEquals(new HashSet<>(Arrays.asList(digestsArray)), this.digestsList);
+    private void thenContainerInstanceDigestIsRegistered(String expectedDigest) {
+        verify(this.enforcement, times(1)).register(this.containerId, Optional.of(expectedDigest));
     }
 
-    private void thenContainerInstanceDigestIsAddedToAllowlist() {
-        assertFalse(this.dockerService.getContainerInstancesAllowlist().isEmpty());
-    }
-
-    private void thenContainerInstanceDigestIsNotInAllowlist() {
-        assertTrue(this.dockerService.getContainerInstancesAllowlist().isEmpty());
-    }
-
-    private void thenContainerInstanceDigestIsExpectedOne(String expected) {
-        List<String> actualDigests = new ArrayList<>(this.dockerService.getContainerInstancesAllowlist());
-        assertEquals(actualDigests.get(0), expected);
+    private void thenContainerInstanceDigestIsUnregistered() {
+        verify(this.enforcement, times(1)).unregister(this.containerId);
     }
 
     private void withMockedDockerTransport(Runnable action) {

@@ -19,7 +19,6 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
@@ -29,6 +28,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import org.eclipse.kura.KuraErrorCode;
 import org.eclipse.kura.KuraException;
@@ -44,7 +44,8 @@ import org.eclipse.kura.container.orchestration.PasswordRegistryCredentials;
 import org.eclipse.kura.container.orchestration.PortInternetProtocol;
 import org.eclipse.kura.container.orchestration.RegistryCredentials;
 import org.eclipse.kura.container.orchestration.listener.ContainerOrchestrationServiceListener;
-import org.eclipse.kura.container.orchestration.provider.impl.enforcement.AllowlistEnforcementMonitor;
+import org.eclipse.kura.container.orchestration.provider.impl.enforcement.AllowlistEnforcement;
+import org.eclipse.kura.container.orchestration.provider.impl.enforcement.EnforcementTarget;
 import org.eclipse.kura.crypto.CryptoService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,6 +56,7 @@ import com.github.dockerjava.api.command.InspectImageResponse;
 import com.github.dockerjava.api.command.PullImageCmd;
 import com.github.dockerjava.api.command.PullImageResultCallback;
 import com.github.dockerjava.api.exception.DockerException;
+import com.github.dockerjava.api.exception.NotFoundException;
 import com.github.dockerjava.api.exception.NotModifiedException;
 import com.github.dockerjava.api.model.AccessMode;
 import com.github.dockerjava.api.model.AuthConfig;
@@ -82,7 +84,8 @@ import com.github.dockerjava.httpclient5.ApacheDockerHttpClient;
 import com.github.dockerjava.transport.DockerHttpClient;
 import com.google.common.collect.ImmutableList;
 
-public class ContainerOrchestrationServiceImpl implements ConfigurableComponent, ContainerOrchestrationService {
+public class ContainerOrchestrationServiceImpl
+        implements ConfigurableComponent, ContainerOrchestrationService, EnforcementTarget {
 
     private static final String PARAMETER_CANNOT_BE_NULL = "The provided parameter cannot be null";
     private static final String UNABLE_TO_CONNECT_TO_DOCKER_CLI = "Unable to connect to docker cli";
@@ -102,12 +105,15 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
     private volatile DockerClient dockerClient;
     private CryptoService cryptoService;
 
-    private AllowlistEnforcementMonitor allowlistEnforcementMonitor;
-
-    private Map<String, String> containerInstancesDigests = new HashMap<>();
+    private AllowlistEnforcement enforcement = new AllowlistEnforcement(this);
 
     public void setDockerClient(DockerClient dockerClient) {
         this.dockerClient = dockerClient;
+    }
+
+    // Used only by unit tests
+    public void setAllowlistEnforcement(AllowlistEnforcement enforcement) {
+        this.enforcement = enforcement;
     }
 
     public void setCryptoService(CryptoService cryptoService) {
@@ -124,7 +130,7 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
 
     public void deactivate() {
         logger.info("Bundle {} is stopping!", APP_ID);
-        closeEnforcementMonitor();
+        this.enforcement.close();
         disconnect();
         logger.info("Bundle {} has stopped!", APP_ID);
     }
@@ -138,7 +144,8 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
 
             logger.info("Connecting to docker ");
 
-            closeEnforcementMonitor();
+            this.enforcement.close();
+
             if (!this.currentConfig.isEnabled()) {
                 try {
                     if (this.dockerClient != null) {
@@ -157,57 +164,12 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
             }
             logger.info("Connection Successful");
 
-            if (currentConfig.isEnforcementEnabled()) {
-                try {
-                    startEnforcementMonitor();
-                } catch (Exception ex) {
-                    logger.error("Error starting enforcement monitor. Due to {}", ex.getMessage());
-                    closeEnforcementMonitor();
-                    logger.warn("Enforcement won't be active.");
-                }
-                enforceAlreadyRunningContainer();
+            if (this.currentConfig.isEnforcementEnabled()) {
+                this.enforcement.startEnforcing(this.currentConfig.getEnforcementAllowlist(), this.dockerClient);
             }
         }
 
         logger.info("Bundle {} has updated with config!", APP_ID);
-    }
-
-    private void startEnforcementMonitor() {
-        logger.info("Enforcement monitor starting...");
-        this.allowlistEnforcementMonitor = this.dockerClient.eventsCmd().withEventFilter("start")
-                .exec(new AllowlistEnforcementMonitor(currentConfig.getEnforcementAllowlist(), this));
-        logger.info("Enforcement monitor starting...done.");
-    }
-
-    private void closeEnforcementMonitor() {
-
-        if (this.allowlistEnforcementMonitor == null) {
-            return;
-        }
-
-        try {
-            logger.info("Enforcement monitor closing...");
-            this.allowlistEnforcementMonitor.close();
-            this.allowlistEnforcementMonitor.awaitCompletion(5, TimeUnit.SECONDS);
-            logger.info("Enforcement monitor closing...done.");
-        } catch (InterruptedException ex) {
-            logger.error("Waited too long to close enforcement monitor, stopping it...", ex);
-            Thread.currentThread().interrupt();
-        } catch (IOException ex) {
-            logger.error("Failed to close enforcement monitor, stopping it...", ex);
-        } finally {
-            this.allowlistEnforcementMonitor = null;
-        }
-    }
-
-    private void enforceAlreadyRunningContainer() {
-        if (this.allowlistEnforcementMonitor == null) {
-            logger.warn("Enforcement wasn't started. Check on running containers will not be performed.");
-            return;
-        }
-        logger.info("Enforcement check on already running containers...");
-        this.allowlistEnforcementMonitor.enforceAllowlistFor(listContainerDescriptors());
-        logger.info("Enforcement check on already running containers...done");
     }
 
     @Override
@@ -370,31 +332,32 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
         final Optional<ContainerInstanceDescriptor> existingInstance = listContainerDescriptors().stream()
                 .filter(c -> c.getContainerName().equals(container.getContainerName())).findAny();
 
+        final boolean alreadyRunning = existingInstance.isPresent()
+                && existingInstance.get().getContainerState() == ContainerState.ACTIVE;
+
         String containerId;
 
-        if (existingInstance.isPresent()) {
-
-            if (existingInstance.get().getContainerState() == ContainerState.ACTIVE) {
-                logger.info("Found already existing running container");
-                containerId = existingInstance.get().getContainerId();
-            } else {
-                logger.info("Found already exisiting not running container, recreating it..");
-                containerId = existingInstance.get().getContainerId();
-                deleteContainer(containerId);
-                pullImage(container.getImageConfiguration());
-                containerId = createContainer(container);
-                startContainer(containerId);
-
-            }
+        if (alreadyRunning) {
+            containerId = existingInstance.get().getContainerId();
         } else {
-            logger.info("Creating new container instance");
+            if (existingInstance.isPresent()) {
+                logger.info("Found already exisiting not running container, recreating it..");
+                forceDeleteContainer(existingInstance.get().getContainerId());
+            } else {
+                logger.info("Creating new container instance");
+            }
             pullImage(container.getImageConfiguration());
             containerId = createContainer(container);
-            addContainerInstanceDigest(containerId, container.getEnforcementDigest());
-            startContainer(containerId);
         }
 
-        logger.info("Container Started Successfully");
+        this.enforcement.register(containerId, container.getEnforcementDigest());
+
+        if (!alreadyRunning) {
+            startContainer(containerId);
+            logger.info("Container '{}' started successfully", containerId);
+        } else {
+            logger.info("Container '{}' is already running", containerId);
+        }
 
         if (container.isFrameworkManaged()) {
             this.frameworkManagedContainers
@@ -423,16 +386,25 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
 
     @Override
     public void deleteContainer(String id) throws KuraException {
+        deleteContainer(id, false);
+    }
+
+    @Override
+    public void forceDeleteContainer(String id) throws KuraException {
+        deleteContainer(id, true);
+    }
+
+    private void deleteContainer(String id, boolean forceDeletion) throws KuraException {
         checkRequestEnv(id);
         try {
 
             if (listContainersIds().contains(id)) {
-                this.dockerClient.removeContainerCmd(id).exec();
+                this.dockerClient.removeContainerCmd(id).withForce(forceDeletion).exec();
             }
 
             this.frameworkManagedContainers.removeIf(c -> id.equals(c.id));
 
-            removeContainerInstanceDigest(id);
+            this.enforcement.unregister(id);
 
         } catch (Exception e) {
             logger.error("Could not remove container {}", id, e);
@@ -867,7 +839,7 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
         return false;
     }
 
-    private boolean connect() {
+    protected boolean connect() {
         if (this.currentConfig.getHostUrl() == null) {
             return false;
         }
@@ -1041,51 +1013,28 @@ public class ContainerOrchestrationServiceImpl implements ConfigurableComponent,
         }
     }
 
+    @Override
     public Set<String> getImageDigestsByContainerId(String containerId) {
+        try {
+            String imageId = this.dockerClient.inspectContainerCmd(containerId).exec().getImageId();
 
-        Set<String> imageDigests = new HashSet<>();
+            if (imageId == null) {
+                return new HashSet<>();
+            }
 
-        String containerName = listContainerDescriptors().stream()
-                .filter(container -> container.getContainerId().equals(containerId)).findFirst()
-                .map(container -> container.getContainerName()).orElse(null);
+            List<String> repoDigests = this.dockerClient.inspectImageCmd(imageId).exec().getRepoDigests();
 
-        if (containerName == null) {
-            return imageDigests;
-        }
+            if (repoDigests == null) {
+                return new HashSet<>();
+            }
 
-        dockerClient.listImagesCmd().withImageNameFilter(containerName).exec().stream().forEach(image -> {
-            List<String> digests = Arrays.asList(image.getRepoDigests());
-            digests.stream().forEach(digest -> imageDigests.add(digest.split("@")[1]));
-        });
-
-        return imageDigests;
-    }
-
-    private void addContainerInstanceDigest(String containerId, Optional<String> containerInstanceDigest) {
-
-        if (containerInstanceDigest.isPresent()) {
-            logger.info(
-                    "Container {} presented enforcement digest. Adding it to the digests allowlist: it will be used if the enforcement is enabled.",
-                    containerId);
-            this.containerInstancesDigests.put(containerId, containerInstanceDigest.get());
-        } else {
-            logger.info("Container {} doesn't contain the enforcement digest. "
-                    + "If enforcement is enabled, be sure that the digest is included in the Orchestration Service allowlist",
-                    containerId);
-        }
-
-    }
-
-    private void removeContainerInstanceDigest(String containerId) {
-        if (this.containerInstancesDigests.containsKey(containerId)) {
-            this.containerInstancesDigests.remove(containerId);
-            logger.info("Removed digest of container with ID {} from Container Instances Allowlist", containerId);
-            enforceAlreadyRunningContainer();
+            return repoDigests.stream()
+                    .filter(entry -> entry != null && entry.indexOf('@') > 0 && entry.indexOf('@') == entry.lastIndexOf('@'))
+                    .map(entry -> entry.substring(entry.indexOf('@') + 1))
+                    .filter(digest -> !digest.isBlank())
+                    .collect(Collectors.toSet());
+        } catch (NotFoundException e) {
+            return new HashSet<>();
         }
     }
-
-    public Set<String> getContainerInstancesAllowlist() {
-        return new HashSet<>(this.containerInstancesDigests.values());
-    }
-
 }
